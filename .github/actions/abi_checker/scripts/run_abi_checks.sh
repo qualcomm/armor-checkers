@@ -40,7 +40,7 @@ SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/stdout}"
   echo "|:-------|:-----------|:------------------|:------------------|:------------------|:-----------------|:------|"
 } >> "$SUMMARY"
 
-total=0; ok=0; changed_abi=0; changed_incompat=0; errs=0; versioning_fails=0; versioning_warnings=0
+total=0; ok=0; changed_abi=0; changed_incompat=0; changed_incompat_unack=0; errs=0; versioning_fails=0; versioning_warnings=0
 
 
 # Normalize CRLF if any
@@ -356,7 +356,12 @@ while IFS=$'\t' read -r name head_path base_path sup_csv extra_csv hdr_csv; do
       echo "::error:: rc=4 with removed/changed functions or variables; marking as incompatible" >>"$out_file"
       echo "Functions summary: removed=${func_removed}, changed=${func_changed}; Variables summary: removed=${var_removed}, changed=${var_changed}" >>"$out_file"
     fi
-    echo "| \`${name}\` | ❌&nbsp;Incompatible ABI Change  | ${base_ver} | ${head_ver} | ${versioning_result} | ${versioning_reason} | view log [\`${report_display}\`](${run_url}) |" >> "$SUMMARY"
+    if [[ "$versioning_result" == PASS* ]]; then
+      echo "| \`${name}\` | ⚠️&nbsp;Incompatible ABI Change (Version Corrected) | ${base_ver} | ${head_ver} | ${versioning_result} | ${versioning_reason} | Incompatible change acknowledged via correct major version bump; view log [\`${report_display}\`](${run_url}) |" >> "$SUMMARY"
+    else
+      changed_incompat_unack=$((changed_incompat_unack+1))
+      echo "| \`${name}\` | ❌&nbsp;Incompatible ABI Change  | ${base_ver} | ${head_ver} | ${versioning_result} | ${versioning_reason} | view log [\`${report_display}\`](${run_url}) |" >> "$SUMMARY"
+    fi
     collect_binary "$name" "incompatible" "$versioning_result" "$versioning_reason"
   
   elif (( has_change )); then
@@ -380,7 +385,7 @@ done < "$manifest"
   echo "### Totals Summary"
   echo ""
   echo "**Binaries checked:** **${total}**"
-  echo "**ABI Results:** compatible (no-diff): **${ok}** | compatible (additive): **${changed_abi}** | incompatible: **${changed_incompat}** | errors: **${errs}**"
+  echo "**ABI Results:** compatible (no-diff): **${ok}** | compatible (additive): **${changed_abi}** | incompatible: **${changed_incompat}** (version corrected: **$((changed_incompat - changed_incompat_unack))**, unacknowledged: **${changed_incompat_unack}**) | errors: **${errs}**"
   echo "**Versioning Results:** failures: **${versioning_fails}** | warnings: **${versioning_warnings}**"
 } >> "$SUMMARY"
 
@@ -390,6 +395,7 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
     echo "abi_ok=${ok}"
     echo "abi_changed=${changed_abi}"
     echo "abi_incompatible=${changed_incompat}"
+    echo "abi_incompatible_unack=${changed_incompat_unack}"
     echo "abi_errors=${errs}"
     echo "abi_versioning_fails=${versioning_fails}" >> "$GITHUB_OUTPUT"
     echo "abi_versioning_warnings=${versioning_warnings}" >> "$GITHUB_OUTPUT"
@@ -399,8 +405,8 @@ fi
 
 
 result="pass"
-# Fail only if we had internal errors or any incompatible changes
-if (( errs > 0 || changed_incompat > 0 || versioning_fails > 0 )); then
+# Fail only if internal errors, unacknowledged incompatible ABI changes (no correct major version bump), or versioning failures
+if (( errs > 0 || changed_incompat_unack > 0 || versioning_fails > 0 )); then
   result="fail"
 fi
 
